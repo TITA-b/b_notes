@@ -7,7 +7,6 @@ import { query } from "@/lib/db";
 
 const MAX_FILE_BYTES = 24 * 1024 * 1024;
 const MAX_EXTRACTED_TEXT_CHARS = 15_000;
-const MAX_EXCERPT_CHARS = 8_000;
 
 type AttachmentType = "audio" | "pdf";
 
@@ -50,34 +49,55 @@ function inferAttachmentType(
   return null;
 }
 
-function escapeHtml(value: string): string {
-  return value
-    .replace(/&/g, "&amp;")
-    .replace(/</g, "&lt;")
-    .replace(/>/g, "&gt;")
-    .replace(/"/g, "&quot;")
-    .replace(/'/g, "&#39;");
-}
-
 function escapeMarkdownLabel(value: string): string {
   return value
     .replace(/[\r\n]/g, " ")
     .replace(/([\\`*_{}[\]()#+\-.!|>])/g, "\\$1");
 }
 
-function formatQuote(
+function cleanAiMarkdown(value: string): string {
+  let decoded = value
+    .replace(/&nbsp;|&#160;/gi, " ")
+    .replace(/&amp;/gi, "&")
+    .replace(/&lt;/gi, "<")
+    .replace(/&gt;/gi, ">")
+    .replace(/&quot;/gi, '"')
+    .replace(/&#39;|&apos;/gi, "'");
+  decoded = decoded
+    .replace(/&lt;/gi, "<")
+    .replace(/&gt;/gi, ">");
+  return decoded
+    .replace(/<script\b[^>]*>[\s\S]*?<\/script\s*>/gi, "")
+    .replace(/<style\b[^>]*>[\s\S]*?<\/style\s*>/gi, "")
+    .replace(/<br\s*\/?>/gi, "\n")
+    .replace(/<\/p\s*>/gi, "\n\n")
+    .replace(/<p\b[^>]*>/gi, "")
+    .replace(/<(div|section|article)\b[^>]*>/gi, "\n")
+    .replace(/<\/(div|section|article)\s*>/gi, "\n\n")
+    .replace(/<h[1-6]\b[^>]*>/gi, "\n### ")
+    .replace(/<\/h[1-6]\s*>/gi, "\n\n")
+    .replace(/<(strong|b)\b[^>]*>/gi, "**")
+    .replace(/<\/(strong|b)\s*>/gi, "**")
+    .replace(/<(em|i)\b[^>]*>/gi, "*")
+    .replace(/<\/(em|i)\s*>/gi, "*")
+    .replace(/<li\b[^>]*>/gi, "\n- ")
+    .replace(/<\/li\s*>/gi, "")
+    .replace(/<\/?(ul|ol)\b[^>]*>/gi, "\n")
+    .replace(/<blockquote\b[^>]*>/gi, "\n> ")
+    .replace(/<\/blockquote\s*>/gi, "\n")
+    .replace(/<\/?[a-z][^>]*>/gi, "")
+    .replace(/\r\n?/g, "\n")
+    .replace(/[ \t]+\n/g, "\n")
+    .replace(/\n{3,}/g, "\n\n")
+    .trim();
+}
+
+function formatAiMarkdown(
   label: string,
   fileName: string,
   value: string
-): { markdown: string; html: string } {
-  const cleanValue = value.trim();
-  const markdown = `> **${label} (${escapeMarkdownLabel(fileName)}):**\n${cleanValue
-    .split(/\r?\n/)
-    .map((line) => `> ${line}`)
-    .join("\n")}`;
-  const htmlValue = escapeHtml(cleanValue).replace(/\r?\n/g, "<br>");
-  const html = `<blockquote><p><strong>${escapeHtml(label)} (${escapeHtml(fileName)}):</strong><br>${htmlValue}</p></blockquote>`;
-  return { markdown, html };
+): string {
+  return `### ✨ ${label} — ${escapeMarkdownLabel(fileName)}\n\n${cleanAiMarkdown(value)}`;
 }
 
 function readReply(value: unknown): AttachmentResult | null {
@@ -381,35 +401,24 @@ async function processAttachment(request: Request): Promise<NextResponse> {
     throw new Error("n8n respondió sin una transcripción o resumen válido.");
   }
 
-  const sections: { markdown: string; html: string }[] = [];
-  if (transcript) {
-    sections.push(formatQuote("Transcripción IA", attachment.fileName, transcript));
+  const cleanTranscript = transcript ? cleanAiMarkdown(transcript) : null;
+  const cleanSummary = summary ? cleanAiMarkdown(summary) : null;
+  const sections: string[] = [];
+  if (cleanTranscript) {
+    sections.push(
+      formatAiMarkdown("Transcripción IA", attachment.fileName, cleanTranscript)
+    );
   }
-  if (summary) {
-    sections.push(formatQuote("Resumen IA", attachment.fileName, summary));
-  }
-  const excerpt =
-    attachment.type === "pdf"
-      ? extractedText.slice(0, MAX_EXCERPT_CHARS)
-      : "";
-  let markdown = sections.map((section) => section.markdown).join("\n\n");
-  let html = sections.map((section) => section.html).join("");
-  if (excerpt) {
-    markdown += `\n\n### Extracto del PDF\n\n${excerpt}`;
-    const paragraphs = excerpt
-      .split(/\n{2,}/)
-      .map((paragraph) => paragraph.trim())
-      .filter(Boolean)
-      .map((paragraph) => `<p>${escapeHtml(paragraph).replace(/\n/g, "<br>")}</p>`);
-    html += `<h3>Extracto del PDF</h3>${paragraphs.join("")}`;
+  if (cleanSummary) {
+    sections.push(
+      formatAiMarkdown("Resumen IA", attachment.fileName, cleanSummary)
+    );
   }
   return NextResponse.json({
     type: attachment.type,
-    transcript: transcript || null,
-    summary: summary || null,
-    extractedText: excerpt || null,
-    markdown,
-    html,
+    transcript: cleanTranscript,
+    summary: cleanSummary,
+    markdown: sections.join("\n\n---\n\n"),
   });
 }
 

@@ -919,7 +919,7 @@ TaskItem.configure({
         }),
       });
       const result = await readJsonResponse(response);
-      if (typeof result.html !== "string" || !result.html) {
+      if (typeof result.markdown !== "string" || !result.markdown) {
         throw new Error("El servidor no devolvió un resumen o transcripción.");
       }
 
@@ -942,7 +942,7 @@ TaskItem.configure({
       currentEditor
         .chain()
         .focus()
-        .insertContentAt(position, result.html)
+        .insertContentAt(position, `\n\n---\n\n${result.markdown.trim()}`)
         .run();
       const next = pendingAiAttachmentsRef.current.filter(
         (attachment) => attachment.id !== id
